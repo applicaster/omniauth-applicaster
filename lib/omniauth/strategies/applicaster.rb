@@ -31,25 +31,31 @@ module OmniAuth
         full_host + script_name + callback_path
       end
 
-      # An OAuth error code such as access_denied or invalid_credentials.
-      SAFE_FAILURE_REASON = /\A[a-z_]{1,40}\z/
+      # The reasons OmniAuth and omniauth-oauth2 give, and the OAuth 2.0 authorization
+      # error codes (RFC 6749, section 4.1.2.1).
+      KNOWN_FAILURE_REASONS = %w(
+        csrf_detected invalid_credentials timeout failed_to_connect authenticity_error
+        invalid_request unauthorized_client access_denied unsupported_response_type
+        invalid_scope server_error temporarily_unavailable
+      ).freeze
 
       # OmniAuth logs the reason and the exception's message, and keeps both in the env.
       # From OAuth2 that message is the provider's reply, and on a callback error it is
       # error_description, taken from the callback URL; the reason can be that URL's
-      # error parameter. Pass OmniAuth a reason only if it looks like an error code, and
-      # an error that names only the upstream class.
+      # error parameter. Pass OmniAuth only a known reason, and an error that names
+      # only the upstream class.
       def fail!(message_key, exception = nil)
-        reason = SAFE_FAILURE_REASON.match?(message_key.to_s) ? message_key : :unknown_error
+        reason = KNOWN_FAILURE_REASONS.include?(message_key.to_s) ? message_key : :unknown_error
         safe_error = exception && ::OmniAuth::Error.new("Applicaster sign-in failed (#{exception.class})")
         super(reason, safe_error)
       rescue ::OmniAuth::Error => e
         raise unless e.equal?(safe_error)
 
         # In development OmniAuth raises the failure inside the rescue of the upstream
-        # error, which Ruby attaches as its cause. Re-raising the same object keeps that
-        # cause, so raise a fresh error without one.
-        raise ::OmniAuth::Error.new(e.message), cause: nil
+        # error, which Ruby attaches as its cause, also on the object kept in the env.
+        # Replace that object and raise a fresh error without a cause.
+        env["omniauth.error"] = ::OmniAuth::Error.new(e.message)
+        raise env["omniauth.error"], cause: nil
       end
     end
   end

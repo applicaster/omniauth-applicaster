@@ -38,16 +38,18 @@ RSpec.describe OmniAuth::Strategies::Applicaster do
       expect(log.string).to include("csrf_detected")
     end
 
-    it "passes on a reason from the callback URL only if it looks like an error code" do
+    it "passes on a reason from the callback URL only if it is a known error code" do
       OmniAuth.config.on_failure = ->(_env) { [302, {}, []] }
 
       strategy.fail!("access_denied", upstream)
       expect(env["omniauth.error.type"]).to eq(:access_denied)
 
-      strategy.fail!("text from the url\nsecret-token", upstream)
-      expect(env["omniauth.error.type"]).to eq(:unknown_error)
+      ["text from the url\nsecret-token", "secret_access_token"].each do |reason|
+        strategy.fail!(reason, upstream)
+        expect(env["omniauth.error.type"]).to eq(:unknown_error)
+      end
       expect(log.string).to include("access_denied", "unknown_error")
-      expect(log.string).not_to include("text from the url", "secret-token")
+      expect(log.string).not_to include("text from the url", "secret-token", "secret_access_token")
     end
 
     it "raises without the upstream error as its cause when OmniAuth raises the failure" do
@@ -65,6 +67,7 @@ RSpec.describe OmniAuth::Strategies::Applicaster do
 
       expect(raised.message).to eq("Applicaster sign-in failed (RuntimeError)")
       expect(raised.cause).to be_nil
+      expect(env["omniauth.error"]).to equal(raised)
     end
   end
 end
