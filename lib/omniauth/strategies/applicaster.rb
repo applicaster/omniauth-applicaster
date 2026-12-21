@@ -31,13 +31,18 @@ module OmniAuth
         full_host + script_name + callback_path
       end
 
-      # OmniAuth logs the exception's message and keeps the exception in the env.
-      # From OAuth2 that message is the provider's reply, and on a callback error it
-      # is error_description, taken from the callback URL. Pass OmniAuth an error
-      # that names only the upstream class; message_key stays OmniAuth's own reason.
+      # An OAuth error code such as access_denied or invalid_credentials.
+      SAFE_FAILURE_REASON = /\A[a-z_]{1,40}\z/
+
+      # OmniAuth logs the reason and the exception's message, and keeps both in the env.
+      # From OAuth2 that message is the provider's reply, and on a callback error it is
+      # error_description, taken from the callback URL; the reason can be that URL's
+      # error parameter. Pass OmniAuth a reason only if it looks like an error code, and
+      # an error that names only the upstream class.
       def fail!(message_key, exception = nil)
+        reason = SAFE_FAILURE_REASON.match?(message_key.to_s) ? message_key : :unknown_error
         safe_error = exception && ::OmniAuth::Error.new("Applicaster sign-in failed (#{exception.class})")
-        super(message_key, safe_error)
+        super(reason, safe_error)
       rescue ::OmniAuth::Error => e
         raise unless e.equal?(safe_error)
 
