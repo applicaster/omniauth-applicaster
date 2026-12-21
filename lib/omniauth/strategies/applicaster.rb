@@ -30,6 +30,22 @@ module OmniAuth
       def callback_url
         full_host + script_name + callback_path
       end
+
+      # OmniAuth logs the exception's message and keeps the exception in the env.
+      # From OAuth2 that message is the provider's reply, and on a callback error it
+      # is error_description, taken from the callback URL. Pass OmniAuth an error
+      # that names only the upstream class; message_key stays OmniAuth's own reason.
+      def fail!(message_key, exception = nil)
+        safe_error = exception && ::OmniAuth::Error.new("Applicaster sign-in failed (#{exception.class})")
+        super(message_key, safe_error)
+      rescue ::OmniAuth::Error => e
+        raise unless e.equal?(safe_error)
+
+        # In development OmniAuth raises the failure inside the rescue of the upstream
+        # error, which Ruby attaches as its cause. Re-raising the same object keeps that
+        # cause, so raise a fresh error without one.
+        raise ::OmniAuth::Error.new(e.message), cause: nil
+      end
     end
   end
 end

@@ -49,6 +49,7 @@ module Applicaster
         config.request_proc.call if config.request_proc
       end
 
+      # Never pass a token or an upstream error message here: both can carry credentials.
       def log_with_request_context(message)
         request = current_request
         log_message = "#{message}, IP: #{request&.remote_ip}, User Agent: #{request&.user_agent}"
@@ -56,25 +57,31 @@ module Applicaster
         Rails.logger.error(log_message)
       end
 
+      # The exception class and HTTP status only. A Faraday error message and its
+      # response can contain the request URL, which carries the access token.
+      def error_summary(error)
+        "#{error.class}, status=#{error_status(error) || 'unavailable'}"
+      end
+
+      def error_status(error)
+        response = error.respond_to?(:response) ? error.response : nil
+        response.is_a?(Hash) ? response[:status] : response&.status
+      end
+
       def user_from_token(token)
-        Rails.logger.info("Fetching user with token: #{token}")
-        user = Applicaster::Accounts::User.new(
+        Applicaster::Accounts::User.new(
           connection(token: token)
             .get("/api/v1/users/current.json")
             .body
         )
-        if user.nil?
-          Rails.logger.error("[Login Failed] - User fetch failed. Token: #{token}")
+      rescue Faraday::Error => e
+        if error_status(e) == 401
+          log_with_request_context("[Login Failed] - Unauthorized access attempt detected (#{error_summary(e)})")
+          return nil
         end
-        user
-      rescue Faraday::ClientError => e
-        if e.response && e.response[:status] == 401
-          log_with_request_context("[Login Failed] - Unauthorized access attempt detected. Invalid token: #{token}, Error: #{e.message}")
-          nil
-        else
-          log_with_request_context("[Login Failed] - Error fetching user. Token: #{token}, Error: #{e.message}")
-          raise
-        end
+
+        log_with_request_context("[Login Failed] - Error fetching user (#{error_summary(e)})")
+        raise_safe_error("current user lookup", e)
       end
 
       def user_by_id_and_token(id, token)
@@ -83,20 +90,30 @@ module Applicaster
             .get("/api/v1/users/#{id}.json")
             .body
         )
-      rescue Faraday::ResourceNotFound
-        log_with_request_context("[Login Failed] - User not found. ID: #{id}, Token: #{token}")
-        nil
+      rescue Faraday::Error => e
+        if e.is_a?(Faraday::ResourceNotFound)
+          log_with_request_context("[Login Failed] - User not found. ID: #{id}")
+          return nil
+        end
+
+        log_with_request_context("[Login Failed] - Error fetching user by ID (#{error_summary(e)})")
+        raise_safe_error("user lookup", e)
       end
 
       def accounts_from_token(token)
-        Rails.logger.info("Fetching accounts with token: #{token}")
         connection(token: token)
           .get("/api/v1/accounts.json")
           .body
           .map {|a| Account.new(a) }
-      rescue Faraday::ClientError => e
-        Rails.logger.error("Failed to fetch accounts. Token: #{token}, Error: #{e.message}")
-        raise
+      rescue Faraday::Error => e
+        Rails.logger.error("Failed to fetch accounts (#{error_summary(e)})")
+        raise_safe_error("account list", e)
+      end
+
+      # Raises an error of the same class, so callers rescue it as before, carrying
+      # only the status: no message, response body, request or wrapped cause.
+      def raise_safe_error(operation, error)
+        raise error.class.new("Accounts #{operation} failed", { status: error_status(error) }), cause: nil
       end
 
       def config
@@ -121,7 +138,9 @@ module Applicaster
     def user_data_from_omniauth(omniauth_credentials)
       access_token(omniauth_credentials).get("/api/v1/users/current.json").parsed
     rescue Faraday::ClientError => e
-      log_with_request_context("[Login Failed] - Failed to fetch user data from Omniauth. Error: #{e.message}")
+      self.class.log_with_request_context(
+        "[Login Failed] - Failed to fetch user data from Omniauth (#{self.class.error_summary(e)})"
+      )
       raise
     end
 
@@ -148,7 +167,10 @@ module Applicaster
         .client_credentials
         .get_token
     rescue OAuth2::Error => e
-      log_with_request_context("[Login Failed] - Failed to get client credentials token. Error: #{e.message}")
+      # The OAuth2 error message is the token endpoint's response body.
+      self.class.log_with_request_context(
+        "[Login Failed] - Failed to get client credentials token (#{e.class}, status=#{e.response&.status})"
+      )
       raise
     end
   end

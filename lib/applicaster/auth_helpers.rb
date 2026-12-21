@@ -47,25 +47,23 @@ module Applicaster
       nil
     end
 
+    # Called when current_user is nil. Calling current_user again here would send
+    # another request to Accounts. The path is logged without its query string,
+    # which can carry OAuth parameters such as state, redirect_uri or a token.
     def log_unauthorized_access
-      user_email = current_user&.email || "Unknown User"
-      user_ip = request.remote_ip
-      user_agent = request.user_agent
-      requested_path = request.fullpath
-
       Rails.logger.error(
-        "[Unauthorized Access Attempt] - User: #{user_email}, IP: #{user_ip}, User Agent: #{user_agent}, Requested Path: #{requested_path}. Redirecting to '/auth/applicaster'."
+        "[Unauthorized Access Attempt] - IP: #{request.remote_ip}, User Agent: #{request.user_agent}, " \
+        "Requested Path: #{request.path}. Redirecting to '/auth/applicaster'."
       )
     end
 
+    # Called from inside the user lookup: calling current_user here would start the
+    # lookup again and, while Accounts keeps failing, end up back here without limit.
+    # The exception message is not logged: it can contain the access token.
     def log_failed_user_fetch(exception)
-      user_email = current_user&.email || session[:omniauth_credentials]&.fetch(:email, "Unknown User")
-      user_ip = request.remote_ip
-      user_agent = request.user_agent
-      requested_path = request.fullpath
-
       Rails.logger.error(
-        "[User Fetch Failed] - User: #{user_email}, IP: #{user_ip}, User Agent: #{user_agent}, Requested Path: #{requested_path}. Error: #{exception.message}",
+        "[User Fetch Failed] - IP: #{request.remote_ip}, User Agent: #{request.user_agent}, " \
+        "Requested Path: #{request.path}. Error: #{Applicaster::Accounts.error_summary(exception)}"
       )
     end
   end
