@@ -1,7 +1,9 @@
 RSpec.describe Applicaster::AuthHelpers do
   let(:dummy_class) { Class.new(DummyController) { include Applicaster::AuthHelpers } }
   let(:controller) { dummy_class.new }
-  let(:request) { double("request", get?: true) }
+  let(:request) do
+    double("request", get?: true, remote_ip: "203.0.113.7", user_agent: "Spec Agent", path: "/current")
+  end
 
   before do
     allow(controller).to receive(:session).and_return(session)
@@ -33,10 +35,37 @@ RSpec.describe Applicaster::AuthHelpers do
         expect(controller.session).to_not have_key(:omniauth_credentials)
       end
 
+      it "logs the rejection without the token" do
+        captured_log
+        controller.current_user
+
+        expect(captured_log.string).to include("Unauthorized access attempt detected", "status=401")
+        expect(captured_log.string).not_to include("invalid-access-token")
+      end
+
       def session
         super.tap do |session|
           session[:omniauth_credentials][:token] = "invalid-access-token"
         end
+      end
+    end
+
+    context "when Accounts does not answer" do
+      let!(:lookup) do
+        stub_request(:get, "https://#{accounts_host}/api/v1/users/current.json")
+          .with(query: { access_token: "valid-access-token" })
+          .to_timeout
+      end
+
+      it "returns nil after a single lookup, without logging the token" do
+        captured_log
+
+        expect(controller.current_user).to be nil
+        # The first attempt and its two retries. Logging the failure used to call
+        # current_user, which started the lookup again for as long as it failed.
+        expect(lookup).to have_been_requested.times(3)
+        expect(captured_log.string).to include("[User Fetch Failed]", "Faraday::TimeoutError", "Requested Path: /current")
+        expect(captured_log.string).not_to include("valid-access-token")
       end
     end
   end
@@ -84,6 +113,18 @@ RSpec.describe Applicaster::AuthHelpers do
       it "redirects to '/auth/applicaster'" do
         expect(controller).to receive(:redirect_to).with("/auth/applicaster")
         controller.authenticate_user!
+      end
+
+      it "logs the path without its query, and does not look the user up again" do
+        allow(request).to receive(:fullpath).and_return("/mcp/authorize?state=secret-state")
+        allow(request).to receive(:path).and_return("/mcp/authorize")
+        captured_log
+
+        controller.authenticate_user!
+
+        expect(controller).to have_received(:current_user).once
+        expect(captured_log.string).to include("Requested Path: /mcp/authorize.", "203.0.113.7")
+        expect(captured_log.string).not_to include("secret-state")
       end
 
       it "saves the path of the current request" do

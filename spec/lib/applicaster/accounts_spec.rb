@@ -103,6 +103,46 @@ RSpec.describe Applicaster::Accounts do
           Applicaster::Accounts.user_from_token("valid-access-token")
         }.to raise_error(Faraday::TimeoutError)
       end
+
+      it "raises and logs without the token or the upstream error" do
+        captured_log
+        error = lookup_error { Applicaster::Accounts.user_from_token("valid-access-token") }
+
+        expect(error.message).to eq("Accounts current user lookup failed")
+        expect(error.cause).to be_nil
+        expect(captured_log.string).to include("[Login Failed] - Error fetching user (Faraday::TimeoutError")
+        expect(captured_log.string).not_to include("valid-access-token")
+      end
+    end
+
+    context "when Accounts fails" do
+      before do
+        stub_request(:get, "https://#{accounts_host}/api/v1/users/current.json")
+          .with(query: { access_token: "valid-access-token" })
+          .to_return(status: 500, body: "upstream body")
+      end
+
+      it "raises the same error class with only the status" do
+        error = lookup_error { Applicaster::Accounts.user_from_token("valid-access-token") }
+
+        # Faraday 0.17 raises ClientError for 5xx too; the class is kept as raised.
+        expect(error).to be_an_instance_of(Faraday::ClientError)
+        expect(error.response).to eq(status: 500)
+        expect(error.message).not_to include("valid-access-token")
+        expect(error.cause).to be_nil
+      end
+    end
+
+    context "when token is invalid" do
+      let(:token) { "invalid-access-token" }
+
+      it "logs the rejection without the token" do
+        captured_log
+        return_value
+
+        expect(captured_log.string).to include("status=401")
+        expect(captured_log.string).not_to include(token)
+      end
     end
   end
 
@@ -132,6 +172,30 @@ RSpec.describe Applicaster::Accounts do
       it "fails with Faraday::ClientError" do
         expect { return_value }.to raise_error(Faraday::ClientError)
       end
+
+      it "raises and logs without the token" do
+        captured_log
+        error = lookup_error { return_value }
+
+        expect(error.message).to eq("Accounts user lookup failed")
+        expect(error.response).to eq(status: 401)
+        expect(captured_log.string).to include("status=401")
+        expect(captured_log.string).not_to include(token)
+      end
+    end
+
+    context "when user is not found" do
+      let(:token) { "valid-access-token" }
+
+      before do
+        stub_request(:get, "https://#{accounts_host}/api/v1/users/#{user_id}.json")
+          .with(query: { access_token: token })
+          .to_return(status: 404, body: "")
+      end
+
+      it "returns nil" do
+        expect(return_value).to be nil
+      end
     end
    end
 
@@ -146,6 +210,24 @@ RSpec.describe Applicaster::Accounts do
     it "returns an array of Applicaster::Accounts::Account" do
       expect(return_value).to be_kind_of(Array)
       expect(return_value.first).to be_kind_of(Applicaster::Accounts::Account)
+    end
+
+    context "when Accounts rejects the token" do
+      before do
+        stub_request(:get, "https://#{accounts_host}/api/v1/accounts.json")
+          .with(query: { access_token: token })
+          .to_return(status: 401, body: "")
+      end
+
+      it "raises and logs without the token" do
+        captured_log
+        error = lookup_error { return_value }
+
+        expect(error).to be_kind_of(Faraday::ClientError)
+        expect(error.message).to eq("Accounts account list failed")
+        expect(captured_log.string).to include("Failed to fetch accounts", "status=401")
+        expect(captured_log.string).not_to include(token)
+      end
     end
   end
 
@@ -222,6 +304,13 @@ RSpec.describe Applicaster::Accounts do
           .to_not raise_error
       end
     end
+  end
+
+  def lookup_error
+    yield
+    raise "expected an error"
+  rescue Faraday::Error => e
+    e
   end
 
   def stub_accounts_index_request(token)

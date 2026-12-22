@@ -10,15 +10,20 @@ Gem::Specification.new do |spec|
   spec.email         = ["neerfri@gmail.com"]
   spec.summary       = %q{Omniauth strategy for http://accounts.applicaster.com}
   spec.description   = %q{Omniauth strategy for http://accounts.applicaster.com}
-  spec.homepage      = ""
+  spec.homepage      = "https://github.com/applicaster/omniauth-applicaster"
   spec.license       = "MIT"
+  spec.metadata      = {
+    "homepage_uri"    => "https://github.com/applicaster/omniauth-applicaster",
+    "source_code_uri" => "https://github.com/applicaster/omniauth-applicaster",
+    "bug_tracker_uri" => "https://github.com/applicaster/omniauth-applicaster/issues",
+  }
 
   spec.files         = `git ls-files -z`.split("\x0")
   spec.executables   = spec.files.grep(%r{^bin/}) { |f| File.basename(f) }
   spec.test_files    = spec.files.grep(%r{^(test|spec|features)/})
   spec.require_paths = ["lib"]
 
-  spec.add_development_dependency "bundler", "~> 1.7"
+  spec.add_development_dependency "bundler", ">= 1.7"
   spec.add_development_dependency "rake", "~> 10.0"
   spec.add_development_dependency "rspec", "~> 3.1"
   spec.add_development_dependency "webmock"
